@@ -6,7 +6,6 @@
 
 
 /*
-otras referenciase supoe que el avanzado 3 ya esta en camino y todo bien, hazme elcaptulo 5 yo el 4 plox osea que debo de hacer,e y dettordar el vances:
 https://javacc.github.io/javacc/tutorials/examples.html
 https://cs.lmu.edu/~ray/notes/javacc/
 https://javacc.github.io/javacc/tutorials/examples.html#javacc-example-1
@@ -30,7 +29,10 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 public class AuraParser
 {
-    int errores = 0;
+    int errores = 0; // errores totales
+    int errores_lexicos = 0; // caracteres q no estan en los tokens, (ERROR_CHAR)
+    int errores_sintacticos = 0; // tokens validos pero en un orden que la gramatica no acepta
+
     /*
       las diapositivas dicen que un compilador no solo debe detectar errores, sino reportar
       de forma clara al usuario, es por eso que este método traduce identificadores a espaniol
@@ -49,17 +51,48 @@ public class AuraParser
       if (t.kind == AuraParserConstants.ERROR_CHAR) return "caracter no valido '" + t.image + "'";
       return "'" + t.image + "'";
     }
+
+    /*
+	reportar() reporta con un numero de error y el tipo del error,
+	el tipo se decide con el token que causo el error, si es tipo ERROR_CHAR entonces
+	el problema es el lexico; por otro lado si es un token valido fuera de lugar,
+	es sintactico
+    */
+
+    void reportar(Token n)
+    {
+      errores++;
+      String tipo;
+      if (n.kind == ERROR_CHAR) { tipo = "Error lexico"; errores_lexicos++; }
+      else                      { tipo = "Error sintactico"; errores_sintacticos++; }
+
+      String detalle = (n.kind == EOF) ? "falta el punto final del programa"
+                                       : "no se esperaba " + describir(n);
+      System.out.println("Error " + errores + ": " + tipo + " en linea " + n.beginLine
+                         + ", columna " + n.beginColumn + ": " + detalle);
+    }
+
+    /*
+	modo pánico,
+	el parser lanza ParseException y el catch de init se va para aca a esta función,
+	se imprime el error con su número, tipo, linea y columna,
+	se descartan tokens hasta el salto de linea que es delimitador
+	el Init sigue hasta al final y muestra el total de errores
+    */
    
     void error_skipto(ParseException e)
     {
-      errores++;
-      Token n = e.currentToken.next;
-      System.out.println("Error en linea " + n.beginLine + ", columna "
-                        + n.beginColumn + ": no se esperaba " + describir(n));
-      Token t;
-      do {
-        t = getNextToken();
-      } while (t.kind != NEWL && t.kind != EOF);   // EOF evita ciclo infinito
+      Token n = e.currentToken.next;   // primer token que causo el error
+      reportar(n);
+
+      // descartar el resto de la linea (sin comerse el punto final)
+      while (getToken(1).kind != NEWL && getToken(1).kind != PUNTO && getToken(1).kind != EOF)
+      {
+        Token t = getNextToken();
+        if (t != n && t.kind == ERROR_CHAR) reportar(t);   // otros errores lexicos en la misma linea
+      }
+      // consumir el salto de linea (sincronizador) y las lineas vacias que sigan
+      while (getToken(1).kind == NEWL) getNextToken();
     }
 
 
@@ -81,7 +114,7 @@ public class AuraParser
         try
         {
           // basado desde Guia de Uso: El Proyecto CompiladorGO proporcionado con el manual
-
+          //  https://github.com/AscCrs/CompiladorGO
           JFileChooser fileChooser = new JFileChooser();
           FileNameExtensionFilter filter = new FileNameExtensionFilter("Archivos Aura (*.aura, *.txt)", "aura", "txt");
           fileChooser.setFileFilter(filter);
@@ -124,7 +157,7 @@ public class AuraParser
         // si todo sale bien, ahora si compila jejej
         System.out.println("Leyendo codigo fuente...");
 
-        // se lee todo y se agrega un salto final para que la ultima instruccion quede terminada
+        // se lee todo el archivo
         String fuente = new String(Files.readAllBytes(archivo_seleccionado.toPath()), StandardCharsets.UTF_8);
 
         try
@@ -152,8 +185,8 @@ public class AuraParser
 
           //System.out.println("Se compilo de forma exitosa sin ningun error :D"); 
          
-           System.out.println(parser.errores == 0 ? "Se compilo de forma exitosa sin ningun error :D" : "Compilacion terminada con " + parser.errores + " error(es)"); 
-        }
+           //System.out.println(parser.errores == 0 ? "Se compilo de forma exitosa sin ningun error :D" : "Compilacion terminada con " + parser.errores + " error(es)"); 
+        
         /* manejo de errores para el lector de pantalla,
            segun las diapositivas, el compilador debe detectar, reportar(con línea y columba), recuperar
            sin colapsar  y mostrar un informe
@@ -168,6 +201,16 @@ public class AuraParser
                           + n.beginColumn + ": no se esperaba " + describir(n));
         }
         */
+
+
+	  // informe final, muestra todos los errores dependiendo de su tipo
+	  if (parser.errores == 0)
+            System.out.println("Se analizo de forma exitosa sin ningun error :D");
+          else
+            System.out.println("Analisis terminado con " + parser.errores + " error(es): "
+                               + parser.errores_lexicos + " lexico(s) y "
+                               + parser.errores_sintacticos + " sintactico(s)");
+        }
         catch (TokenMgrError e)
         {
          // errores lexicos 
@@ -178,7 +221,7 @@ public class AuraParser
 
 PARSER_END(AuraParser)
 
-/*------------- comienzo de analisis lexico */
+/*------------- comienzo de ANALISIS LEXICO */
 
 //bloque SKIP, se ignoran espacios, tabuladores y retornos
 
@@ -187,6 +230,12 @@ PARSER_END(AuraParser)
   " "   // espacio
 | "\t"  // tabulador
 | "\r"  // retorno de carro
+}
+
+// reconocer los comentarios de línea que inician con ; 
+// este va antes del bloque token
+SPECIAL_TOKEN: {
+    < COMM_LIN : ";" (~["\n","\r"])*      >   // ya no se come el salto de linea
 }
 
 // palabras reservadas
@@ -248,20 +297,18 @@ TOKEN: {
 |   < ERROR_CHAR : ~[] >
 }
 
-// reconocer los comentarios de línea que inician con ; 
-SPECIAL_TOKEN: {
-    < COMM_LIN : ";" (~["\n","\r"])*      >   // ya no se come el salto de linea
-}
 
 /*---------------- analisis sintactico (gramática/parser) */
 // https://www.scribd.com/document/260675669/javaccparse2
 // procesar instrucciones hasta llegar al final del archivo(EOF)
-// aqui van las GLC
+// aqui van las GLC de tipo 2 de chomsky
 
 // inicio del arbol, es S
 
-// manejo de errores basado en la docu oficial
+// manejo de errores basado en la docu oficial, esto es modo panico 
+// si una sentencia falla, el catch llama a la funcion de arriba error_skipto que reporta el error y salta hasta el sig salto de linea
 // https://javacc.github.io/javacc/tutorials/error-handling.html y https://sources.debian.org/src/javacc/5.0-4/examples/JavaGrammars/OPTIMIZING?pow_referer=
+
 void Init(): {}
 {
   ( <NEWL> )*

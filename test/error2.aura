@@ -1,0 +1,7 @@
+; error sintactico 2
+texto 'textosecreto'
+k miclave123
+cifrar aes256 
+c resultado1
+fin
+.

@@ -1,6 +1,16 @@
 ; error sintactico 2
 cifrar aes256 
-texto 'textosecreto
+texto 'textosecreto'
 k miclave123
 c resultado1
-fin cifrado
+@
+
+
+5
+#
+*
+`
+^
+~
+fin
+.

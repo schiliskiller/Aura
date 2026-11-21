@@ -1,0 +1,9 @@
+ ; comentario
+    cifrar aes256
+      texto 'textosecreto'
+      clave 'mi_llave'
+      resultado resultado_binario
+    fin cifrar
+    
+    imprimir resultado_binario
+    .

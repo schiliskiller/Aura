@@ -1,0 +1,11 @@
+
+    ; comentario
+    ; 'm', 'k', y 'c' son basadas en el modelo matemático
+    ; para encriptar un mensaje: C = E(K, M)
+    
+    cif aes256
+        m 'textosecreto'
+        k 'mi clave'
+        c cifrado1
+    fin cif
+    .
