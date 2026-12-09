@@ -33,6 +33,10 @@ public class AuraParser
     int errores_lexicos = 0; // caracteres q no estan en los tokens, (ERROR_CHAR)
     int errores_sintacticos = 0; // tokens validos pero en un orden que la gramatica no acepta
 
+    // cada bloque o comando valido se agrega aqui en una lista
+    // se ejecuta solo si no hubo errores
+    List<Cripto.Instruccion> programa = new ArrayList<Cripto.Instruccion>();
+
     /*
       las diapositivas dicen que un compilador no solo debe detectar errores, sino reportar
       de forma clara al usuario, es por eso que este método traduce identificadores a espaniol
@@ -49,6 +53,7 @@ public class AuraParser
       if (t.kind == AuraParserConstants.NEWL) return "salto de linea";
       if (t.kind == AuraParserConstants.EOF)  return "fin del archivo";
       if (t.kind == AuraParserConstants.ERROR_CHAR) return "caracter no valido '" + t.image + "'";
+      if (t.kind == AuraParserConstants.STRING) return "texto " + t.image;
       return "'" + t.image + "'";
     }
 
@@ -59,8 +64,12 @@ public class AuraParser
 	es sintactico
     */
 
+    // para no reportar EOF dos veces
+    boolean eofReportado = false;
+
     void reportar(Token n)
     {
+      if (n.kind == EOF) { if (eofReportado) return; eofReportado = true; }
       errores++;
       String tipo;
       if (n.kind == ERROR_CHAR) { tipo = "Error lexico"; errores_lexicos++; }
@@ -68,6 +77,7 @@ public class AuraParser
 
       String detalle = (n.kind == EOF) ? "falta el punto final del programa"
                                        : "no se esperaba " + describir(n);
+      if (n.kind == EOF && n.beginLine == 0) detalle = "el archivo esta vacio";
       System.out.println("Error " + errores + ": " + tipo + " en linea " + n.beginLine
                          + ", columna " + n.beginColumn + ": " + detalle);
     }
@@ -144,7 +154,10 @@ public class AuraParser
         System.out.println("Archivo: " + fileName + "\n");
 
         //String[] extension = fileName.split("\\.");
-        String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
+        //String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
+
+        String extension = fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase();
+
         if(!extension.equals("aura") && !extension.equals("txt"))
         {
          // System.out.println(extension[1]);
@@ -152,6 +165,14 @@ public class AuraParser
           System.out.println("Saliendo de Aura...");
           return;
 
+        }
+
+        // si el archivo no existe, se avisa en lugar de mostrar el error de Java
+        if (!archivo_seleccionado.isFile())
+        {
+          System.out.println("Error: no se encontro el archivo " + fileName);
+          System.out.println("Saliendo de Aura...");
+          return;
         }
 
         // si todo sale bien, ahora si compila jejej
@@ -163,6 +184,7 @@ public class AuraParser
         try
         {
           // analisis lexico
+	  System.out.println("Ejecutando analisis lexico.....");
           AuraParserTokenManager lexer = new AuraParserTokenManager(new SimpleCharStream(new StringReader(fuente)));
           Token token;
           int count = 1;
@@ -170,15 +192,17 @@ public class AuraParser
           while ((token = lexer.getNextToken()).kind != AuraParserConstants.EOF)
           {
             // adaptado para lectura por voz y línea Braille
-            System.out.println("Token " + count + ": " + describir(token) + " en Linea " + token.beginLine + ", Columna " + token.beginColumn + ".");
+            System.out.println("\t Token " + count + ": " + describir(token) + " en Linea " + token.beginLine + ", Columna " + token.beginColumn + ".");
             count++;
           }
 
           // seimprime el fin de archivo para accesibilidad
-          System.out.println("Token " + count + ": " + describir(token) + " en Linea " + token.beginLine + ", Columna " + token.beginColumn + ".");
+          System.out.println("\t Token " + count + ": " + describir(token) + " en Linea " + token.beginLine + ", Columna " + token.beginColumn + ".");
+          System.out.println("Total: " + count + " tokens");
 
           // analisis sintactico:
           // instanciar parser generado por javacc
+	  System.out.println("\nEjecutando analisis sintactico.....");
           AuraParser parser = new AuraParser(new StringReader(fuente));
           //parser.Init(); // evaluación sintactica
           try { parser.Init(); } catch (ParseException e) { parser.error_skipto(e); }
@@ -204,12 +228,24 @@ public class AuraParser
 
 
 	  // informe final, muestra todos los errores dependiendo de su tipo
-	  if (parser.errores == 0)
-            System.out.println("Se analizo de forma exitosa sin ningun error :D");
-          else
+          if (parser.errores > 0)
+          {
             System.out.println("Analisis terminado con " + parser.errores + " error(es): "
                                + parser.errores_lexicos + " lexico(s) y "
                                + parser.errores_sintacticos + " sintactico(s)");
+            System.out.println("\nEl programa no se ejecuto porque tiene errores lexicos o sintacticos.");
+            return; // el programa no se ejecuta porque tiene errores jsdj
+          }
+          // si si todo sale bien, ejecuta
+          System.out.println("Se analizo de forma exitosa sin ningun error :D");
+
+          // ejecuta solo si el analisis salio sin errores)
+	  System.out.println("\nEjecutando programa........");
+          Cripto motor = new Cripto(archivo_seleccionado.getAbsoluteFile().getParentFile());
+          if (motor.ejecutar(parser.programa))
+            System.out.println("\nEjecucion terminada sin errores :D");
+          else
+            System.out.println("\nEjecucion terminada con un error");
         }
         catch (TokenMgrError e)
         {
@@ -325,7 +361,7 @@ void Saltos(): {}
 }
 
 void Sentencia(): {} // No terminales
-{
+{	
     BloqueCifrado() // reconocer bloques de cifrado
   | BloqueDescifrado() // -- bloques de descifrado
   | BloqueCodificar()// lo mismo pero para codificar y decodificar
@@ -339,99 +375,123 @@ void Sentencia(): {} // No terminales
 
 // No terminales
 // reconocer bloques de cifrado tipo cif aes256 y asi
-void BloqueCifrado(): {}
+void BloqueCifrado(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
-  <CIFR> AlgoritmoCifrado() Saltos()
+  inicio = <CIFR> alg = AlgoritmoCifrado() Saltos()
+  { ins = new Cripto.Instruccion(Cripto.Instruccion.CIFRAR, alg, inicio.beginLine); } // accion del parser: se crea la instruccion con el algoritmo y la linea
   (
-      ( <TEXTO> | <LET_M> ) Valor() Saltos()
-    | ( <CLAV>  | <LET_K> ) Valor() Saltos()
-    | ( <RESUL> | <LET_C> ) <ID>   Saltos()
+      ( t = <TEXTO> | t = <LET_M> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
+    | ( t = <CLAV>  | t = <LET_K> ) v = Valor() Saltos()  { ins.ponerClave(v, t); }
+    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
   )*
   <FIN> ( <CIFR> )? Saltos()
+  { programa.add(ins); }   // el bloque esta completo: se agrega al programa
 }
 
 // reconocer bloques de descifrado tipo dcif aes256
-void BloqueDescifrado(): {}
+void BloqueDescifrado(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
-  <DESC> AlgoritmoCifrado() Saltos()
+  inicio = <DESC> alg = AlgoritmoCifrado() Saltos()
+  { ins = new Cripto.Instruccion(Cripto.Instruccion.DESCIFRAR, alg, inicio.beginLine); } // accion del parser: se crea la instruccion con el algoritmo y la linea
   (
-      ( <TEXTO> | <LET_C> ) Valor() Saltos()
-    | ( <CLAV>  | <LET_K> ) Valor() Saltos()
-    | ( <RESUL> | <LET_M> ) <ID>   Saltos()
+      ( t = <TEXTO> | t = <LET_C> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
+    | ( t = <CLAV>  | t = <LET_K> ) v = Valor() Saltos()  { ins.ponerClave(v, t); }
+    | ( t = <RESUL> | t = <LET_M> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
   )*
   <FIN> ( <DESC> )? Saltos()
+  { programa.add(ins); }   // el bloque esta completo: se agrega al programa
 }
 
 // base64 es codificacion, no cifrado
-void BloqueCodificar(): {}
+void BloqueCodificar(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
-  <CODI> <BASE64> Saltos()
+  inicio = <CODI> <BASE64> { alg = "base64"; } Saltos()
+  { ins = new Cripto.Instruccion(Cripto.Instruccion.CODIFICAR, alg, inicio.beginLine); }   // accion semantica: se crea la instruccion
   (
-      ( <TEXTO> | <LET_M> ) Valor() Saltos()
-    | ( <RESUL> | <LET_C> ) <ID>   Saltos()
+      ( t = <TEXTO> | t = <LET_M> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
+    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
   )*
   <FIN> ( <CODI> )? Saltos()
+  { programa.add(ins); }   // el bloque esta completo: se agrega al programa
 }
 
-void BloqueDecodificar(): {}
+void BloqueDecodificar(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
-  <DECO> <BASE64> Saltos()
+  inicio = <DECO> <BASE64> { alg = "base64"; } Saltos()
+  { ins = new Cripto.Instruccion(Cripto.Instruccion.DECODIFICAR, alg, inicio.beginLine); }   // accion semantica: se crea la instruccion
   (
-      ( <TEXTO> | <LET_C> ) Valor() Saltos()
-    | ( <RESUL> | <LET_M> ) <ID>   Saltos()
+      ( t = <TEXTO> | t = <LET_C> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
+    | ( t = <RESUL> | t = <LET_M> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
   )*
   <FIN> ( <DECO> )? Saltos()
+  { programa.add(ins); }   // el bloque esta completo: se agrega al programa
 }
 
-void BloqueHuella(): {}
+void BloqueHuella(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
-  <HUELLA> AlgoritmoHash() Saltos()
+  inicio = <HUELLA> alg = AlgoritmoHash() Saltos()
+  { ins = new Cripto.Instruccion(Cripto.Instruccion.HUELLA, alg, inicio.beginLine); }   // accion semantica: se crea la instruccion
   (
-      ( <TEXTO> | <LET_M> ) Valor() Saltos()
-    | ( <RESUL> | <LET_C> ) <ID>    Saltos()
+      ( t = <TEXTO> | t = <LET_M> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
+    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
   )*
   <FIN> ( <HUELLA> )? Saltos()
+  { programa.add(ins); }   // el bloque esta completo: se agrega al programa
 }
 
 //forma normal de Chomsky
-void AlgoritmoHash(): {}
+// regresa el nombre del algoritmo en minusculas para el motor (Cripto.java)
+String AlgoritmoHash(): { Token t; }
 {
-  <SHA256> | <SHA512> | <SHA3>
+  ( t = <SHA256> | t = <SHA512> | t = <SHA3> )
+  { return t.image.toLowerCase(); }
 }
 
 // identificar el algoritmo
-void ComandoIdentificar(): {}
+void ComandoIdentificar(): { Token t; Cripto.Dato v; }
 {
-  <IDENT> Valor() Saltos()
+  t = <IDENT> v = Valor() Saltos()
+  { programa.add(Cripto.Instruccion.comando(Cripto.Instruccion.IDENTIFICAR, v, t.beginLine)); }
 }
 
 //reconocer el algoritmo seleccionado
-void AlgoritmoCifrado(): {}
+// regresa el nombre del algoritmo en minusculas para el motor (Cripto.java)
+String AlgoritmoCifrado(): { Token t; }
 {
-  <AES128> | <AES256> | <CHACHA> | <CESAR> | <VIGNR> | <XOR>
+  ( t = <AES128> | t = <AES256> | t = <CHACHA> | t = <CESAR> | t = <VIGNR> | t = <XOR> )
+  { return t.image.toLowerCase(); }
 }
 
 // fuerza bruta de cesar, probar cesar mensaje
-void ComandoProbar(): {}
+void ComandoProbar(): { Token t; Cripto.Dato v; }
 {
-  <PROB> <CESAR> Valor() Saltos()
+  t = <PROB> <CESAR> v = Valor() Saltos()
+  { programa.add(Cripto.Instruccion.comando(Cripto.Instruccion.PROBAR, v, t.beginLine)); }
 }
 
 // enviar a pantalla o lector de voz
-//forma normal de Chomsky
-void ComandoImprimir(): {}
+void ComandoImprimir(): { Token t; Cripto.Dato v; }
 {
-  <IMPR> Valor() Saltos()
+  t = <IMPR> v = Valor() Saltos()
+  { programa.add(Cripto.Instruccion.comando(Cripto.Instruccion.IMPRIMIR, v, t.beginLine)); }
 }
 
 // guardar en archivo nombre
-void ComandoGuardar(): {}
+void ComandoGuardar(): { Token t; Cripto.Dato v; Cripto.Dato a = null; Cripto.Instruccion ins; }
 {
-  <GUAR> Valor() ( <EN> <ARCH> Valor() )? Saltos()
+  t = <GUAR> v = Valor() ( <EN> <ARCH> a = Valor() )? Saltos()
+  {
+    ins = Cripto.Instruccion.comando(Cripto.Instruccion.GUARDAR, v, t.beginLine);
+    ins.archivo = a;
+    programa.add(ins);
+  }
 }
 
 //forma normal de Chomsky
-void Valor(): {}
+// regresa un Cripto.Dato, la cadena sin comillas, el numero o el nombre de la variable
+Cripto.Dato Valor(): { Token t; }
 {
-  <STRING> | <ID> | <NUM>
+    t = <STRING> { return new Cripto.Dato(Cripto.Dato.CADENA, t.image.substring(1, t.image.length() - 1), t.beginLine); }
+  | t = <ID>     { return new Cripto.Dato(Cripto.Dato.VARIABLE, t.image, t.beginLine); }
+  | t = <NUM>    { return new Cripto.Dato(Cripto.Dato.NUMERO, t.image, t.beginLine); }
 }
