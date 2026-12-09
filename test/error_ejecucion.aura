@@ -1,0 +1,13 @@
+; error de ejecucion: la clave para descifrar no es la misma
+cif aes256
+m 'secreto'
+k 'clave buena'
+c s
+fin
+dcif aes256
+c s
+k 'clave mala'
+m r
+fin
+impr r
+.

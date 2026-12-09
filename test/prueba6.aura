@@ -1,0 +1,19 @@
+; prueba
+cif aes256
+	m 'hola'
+	k 'llave'
+	c var
+fin
+
+impr var
+
+cod base64
+	m 'buenas'
+	c codigo
+fin
+
+impr codigo
+
+guar codigo
+guar var
+.

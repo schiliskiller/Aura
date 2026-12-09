@@ -1,0 +1,22 @@
+; errores de ejecucion: se detiene en el primero
+cif cesar
+m 'hola'
+k 'tres'
+c z
+fin
+cif aes256
+m 'x'
+c z2
+fin
+cif aes256
+m 'x'
+k 'a'
+k 'b'
+c z3
+fin
+impr no_existe
+cod base64
+m otra_que_no_existe
+c w
+fin
+.

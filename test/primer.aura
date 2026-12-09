@@ -1,0 +1,16 @@
+cifrar chacha20
+texto 'buenosdias'
+clave 'clavesin'
+resultado variable_resul
+fin
+
+dcif chacha20
+texto variable_resul
+clave 'clavesin'
+resultado mensaje_recuperado
+fin dcif
+
+imprimir mensaje_recuperado
+.
+
+

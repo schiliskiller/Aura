@@ -1,0 +1,83 @@
+; prueba de todos los algoritmos
+cif aes128
+m 'Hola Mundo, nandu'
+k 'clave secreta'
+c a128
+fin cif
+dcif aes128
+c a128
+k 'clave secreta'
+m a128d
+fin
+impr a128d
+cif aes256
+m 'Hola Mundo'
+k 'clave'
+c a256
+fin
+cif chacha20
+m 'Hola Mundo'
+k 'clave'
+c ch
+fin
+dcif chacha20
+c ch
+k 'clave'
+m chd
+fin
+impr chd
+cif cesar
+m 'Hola Mundo'
+k 3
+c ce
+fin
+impr ce
+dcif cesar
+c ce
+k 3
+m ced
+fin
+impr ced
+cif vigenere
+m 'Ataque al amanecer'
+k 'limon'
+c vi
+fin
+impr vi
+dcif vigenere
+c vi
+k 'limon'
+m vid
+fin
+impr vid
+cif xor
+m 'Hola Mundo'
+k 'k'
+c xo
+fin
+impr xo
+dcif xor
+c xo
+k 'k'
+m xod
+fin
+impr xod
+h sha256
+m 'hola'
+c h1
+fin h
+impr h1
+ident h1
+h sha512
+m 'hola'
+c h2
+fin
+ident h2
+h sha3
+m 'hola'
+c h3
+fin
+impr h3
+ident a256
+guar ced en arch 'cesar.txt'
+.
