@@ -6,3 +6,9 @@ Token.java
 TokenMgrError.java
 SimpleCharStream.java
 *.class
+biblio.bib
+build/
+images/
+*.log
+*.tex
+
