@@ -38,6 +38,229 @@ public class AuraParser
     List<Cripto.Instruccion> programa = new ArrayList<Cripto.Instruccion>();
 
     /*
+      arbol de derivacion, impreso en formato de arbol desde terminal
+
+      mientras el parser trabaja se guarda el arbol en recorrido preorden:
+      cada nodo es una etiqueta con su nivel de profundidad.
+    */
+    List<String>  arbolEtiquetas = new ArrayList<String>();
+    List<Integer> arbolNiveles   = new ArrayList<Integer>();
+    int nivelActual = 0;
+    Token ultimoEnArbol = null;   // ultimo token que ya se agrego como hoja
+
+    // al empezar una regla agrega un nodo y sube un nivel en el arbol impreso
+    void abrir(String regla)
+    {
+      // construir el arbol de derivacion completo
+      agregarHojas();
+      // agrega las etiquetas de cada token y nombre de produccion
+      arbolEtiquetas.add(regla);
+      // agrega los niveles que le respecta a cada linea de codigo
+      arbolNiveles.add(nivelActual);
+      // sube un nivel del arbol
+      nivelActual++;
+    }
+
+    // al terminarla baja un nivel en el arbol impreso
+    void cerrar()
+    {
+      // sigue construyendo el arbol
+      agregarHojas();
+      // baja un nivel del arbol
+      nivelActual--;
+    }
+
+    // agrega como hojas los tokens consumidos
+    void agregarHojas()
+    {
+      // inicializa el arbol de derivacion
+      if (ultimoEnArbol == null) ultimoEnArbol = token;
+      // construye el arbol de derivacion completo
+      while (ultimoEnArbol != token)
+      {
+        ultimoEnArbol = ultimoEnArbol.next;
+        arbolEtiquetas.add(etiquetaHoja(ultimoEnArbol));
+        arbolNiveles.add(nivelActual);
+      }
+    }
+
+    // construye la cadena de texto que representa la hoja (el token)
+    static String etiquetaHoja(Token t)
+    {
+      // busca el nombre del token
+      String nombre = nombreToken(t.kind);
+
+      // si es una variable, valor numerico o cadena
+      if (t.kind == ID || t.kind == NUM || t.kind == STRING) return nombre + " " + t.image;
+      // si es fin del archivo o salto de linea
+      if (t.kind == NEWL || t.kind == EOF) return nombre;
+
+      // de lo contrario
+      return nombre + " (" + t.image + ")";
+    }
+
+    // busca el nombre del token entre las constantes de AuraParserConstants
+    static String nombreToken(int kind)
+    {
+      for (java.lang.reflect.Field f : AuraParserConstants.class.getFields())
+      {
+        try
+        {
+          if (f.getType() == int.class && !f.getName().equals("DEFAULT") && f.getInt(null) == kind)
+            return f.getName();
+        }
+        catch (IllegalAccessException e) { }
+      }
+      return AuraParserConstants.tokenImage[kind];
+    }
+
+    // un nodo es el ultimo hijo si despues de el ya no hay otro nodo en su mismo nivel
+    // antes de regresar a un nivel menor
+    boolean esUltimoHijo(int i)
+    {
+      // obtiene el nivel en que se ubica el nodo i
+      int nivel = arbolNiveles.get(i);
+
+      // comprueba si el nivel del nodo i es diferente
+      for (int j = i + 1; j < arbolNiveles.size(); j++)
+      {
+        if (arbolNiveles.get(j) < nivel)  return true;
+        if (arbolNiveles.get(j) == nivel) return false;
+      }
+      return true;
+    }
+
+    void imprimirArbol()
+    {
+      System.out.println("\nArbol de derivacion:");
+      boolean[] ultimoEnNivel = new boolean[arbolNiveles.size() + 1];
+
+      for (int i = 0; i < arbolEtiquetas.size(); i++)
+      {
+        int nivel = arbolNiveles.get(i);
+        boolean ultimo = esUltimoHijo(i);
+
+        StringBuilder linea = new StringBuilder();
+
+        // por cada ancestro: si aun le quedan hermanos se sigue la linea vertical
+        for (int k = 1; k < nivel; k++)
+            linea.append(ultimoEnNivel[k] ? "    " : "│   ");
+        if (nivel > 0) linea.append(ultimo ? "└── " : "├── ");
+
+        linea.append(arbolEtiquetas.get(i));
+        System.out.println(linea);
+        ultimoEnNivel[nivel] = ultimo;
+      }
+    }
+
+
+    /*
+      tabla de simbolos
+      en Aura los simbolos son las variables (ID). Todas son globales porque el lenguaje no tiene funciones ni bloques con alcance propio.
+      - una variable se DECLARA cuando es la salida de un bloque (resultado / c / m)
+      - una variable se USA cuando aparece como Valor (entrada, clave, imprimir, guardar...)
+      se guarda en un LinkedHashMap para que se imprima en el orden en que aparecieron;
+      cada fila es un arreglo: [0] tipo, [1] lineas donde se declara, [2] lineas donde se usa
+    */
+    Map<String, String[]> tablaSimbolos = new LinkedHashMap<String, String[]>();
+
+    // se rescata la fila del simbolo (variable)
+    //
+    // si no se encuentra en laa tabla de simbolos,
+    // se agrega a la misma tabla
+    String[] fila(String nombre)
+    {
+      String[] f = tablaSimbolos.get(nombre);
+      if (f == null)
+      {
+        f = new String[] { "", "", "" };
+        tablaSimbolos.put(nombre, f);
+      }
+      return f;
+    }
+
+    // agrega un numero de linea a una lista "3, 7, 9"
+    static String agregarLinea(String lista, int linea)
+    {
+      return lista.isEmpty() ? String.valueOf(linea) : lista + ", " + linea;
+    }
+
+    // declara la informacion del simbolo dentro de la tabla
+    void declarar(Token id, String tipo)
+    {
+      String[] f = fila(id.image);
+      f[0] = tipo;   // si se vuelve a declarar, queda el tipo de la ultima asignacion
+      f[1] = agregarLinea(f[1], id.beginLine);
+    }
+
+    // metodo para extraer informacion de simbolos
+    void usar(Token id)
+    {
+      String[] f = fila(id.image);
+      f[2] = agregarLinea(f[2], id.beginLine);
+    }
+
+    // rellena los espacios dependiendo el ancho
+    static String rellenar(String texto, int ancho)
+    {
+      StringBuilder sb = new StringBuilder(texto);
+      while (sb.length() < ancho) sb.append(' ');
+      return sb.toString();
+    }
+
+    // se imprime la tabla de simbolos
+    void imprimirTablaSimbolos()
+    {
+      System.out.println("\nTabla de simbolos:");
+      if (tablaSimbolos.isEmpty())
+      {
+        System.out.println("El programa no tiene variables.");
+        return;
+      }
+
+      // se arma cada renglon como texto y luego se calcula el ancho de cada columna
+      List<String[]> renglones = new ArrayList<String[]>();
+      renglones.add(new String[] { "Nombre", "Tipo", "Alcance", "Declarada en linea", "Usada en linea(s)" });
+      for (Map.Entry<String, String[]> e : tablaSimbolos.entrySet())
+      {
+        String[] f = e.getValue();
+        renglones.add(new String[] {
+          e.getKey(),
+          f[0].isEmpty() ? "desconocido" : f[0],
+          "global",
+          f[1].isEmpty() ? "no declarada" : f[1],
+          f[2].isEmpty() ? "sin usos"     : f[2]
+        });
+      }
+
+      int[] ancho = new int[5];
+      for (String[] r : renglones)
+        for (int c = 0; c < 5; c++) ancho[c] = Math.max(ancho[c], r[c].length());
+
+      for (int i = 0; i < renglones.size(); i++)
+      {
+        StringBuilder linea = new StringBuilder();
+        for (int c = 0; c < 5; c++)
+        {
+          if (c > 0) linea.append(" | ");
+          linea.append(c < 4 ? rellenar(renglones.get(i)[c], ancho[c]) : renglones.get(i)[c]);
+        }
+        System.out.println(linea);
+        if (i == 0)   // linea separadora bajo el encabezado
+        {
+          StringBuilder sep = new StringBuilder();
+          for (int c = 0; c < 5; c++)
+          {
+            if (c > 0) sep.append("-+-");
+            for (int k = 0; k < ancho[c]; k++) sep.append('-');
+          }
+          System.out.println(sep);
+        }
+      }
+      System.out.println("Total: " + tablaSimbolos.size() + " simbolo(s)");
+    }
+
+    /*
       las diapositivas dicen que un compilador no solo debe detectar errores, sino reportar
       de forma clara al usuario, es por eso que este método traduce identificadores a espaniol
       para que el usuario entienda que fue lo que falló
@@ -238,6 +461,8 @@ public class AuraParser
           }
           // si si todo sale bien, ejecuta
           System.out.println("Se analizo de forma exitosa sin ningun error :D");
+          parser.imprimirArbol(); // solo si no hubo errores, si no estaria incompleto
+          parser.imprimirTablaSimbolos();
 
           // ejecuta solo si el analisis salio sin errores)
 	  System.out.println("\nEjecutando programa........");
@@ -347,21 +572,27 @@ TOKEN: {
 
 void Init(): {}
 {
+  { abrir("Init"); }
   ( <NEWL> )*
   ( LOOKAHEAD({ getToken(1).kind != PUNTO && getToken(1).kind != EOF })
     try { Sentencia() } catch (ParseException e) { error_skipto(e); }
   )*
   <PUNTO> ( <NEWL> )* <EOF>
+  { cerrar(); }
 }
 
 // para que lo podamos leer mejor
 void Saltos(): {}
 {
+  { abrir("Saltos"); }
   ( <NEWL> )+
+  { cerrar(); }
 }
 
 void Sentencia(): {} // No terminales
-{	
+{
+  { abrir("Sentencia"); }
+  (	
     BloqueCifrado() // reconocer bloques de cifrado
   | BloqueDescifrado() // -- bloques de descifrado
   | BloqueCodificar()// lo mismo pero para codificar y decodificar
@@ -371,127 +602,151 @@ void Sentencia(): {} // No terminales
   | ComandoProbar()
   | ComandoImprimir()
   | ComandoGuardar()
+  )
+  { cerrar(); }
 }
 
 // No terminales
 // reconocer bloques de cifrado tipo cif aes256 y asi
 void BloqueCifrado(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
+  { abrir("BloqueCifrado"); }
   inicio = <CIFR> alg = AlgoritmoCifrado() Saltos()
   { ins = new Cripto.Instruccion(Cripto.Instruccion.CIFRAR, alg, inicio.beginLine); } // accion del parser: se crea la instruccion con el algoritmo y la linea
   (
       ( t = <TEXTO> | t = <LET_M> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
     | ( t = <CLAV>  | t = <LET_K> ) v = Valor() Saltos()  { ins.ponerClave(v, t); }
-    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
+    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); declarar(id, "texto cifrado (" + alg + ")"); }
   )*
   <FIN> ( <CIFR> )? Saltos()
   { programa.add(ins); }   // el bloque esta completo: se agrega al programa
+  { cerrar(); }
 }
 
 // reconocer bloques de descifrado tipo dcif aes256
 void BloqueDescifrado(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
+  { abrir("BloqueDescifrado"); }
   inicio = <DESC> alg = AlgoritmoCifrado() Saltos()
   { ins = new Cripto.Instruccion(Cripto.Instruccion.DESCIFRAR, alg, inicio.beginLine); } // accion del parser: se crea la instruccion con el algoritmo y la linea
   (
       ( t = <TEXTO> | t = <LET_C> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
     | ( t = <CLAV>  | t = <LET_K> ) v = Valor() Saltos()  { ins.ponerClave(v, t); }
-    | ( t = <RESUL> | t = <LET_M> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
+    | ( t = <RESUL> | t = <LET_M> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); declarar(id, "texto descifrado (" + alg + ")"); }
   )*
   <FIN> ( <DESC> )? Saltos()
   { programa.add(ins); }   // el bloque esta completo: se agrega al programa
+  { cerrar(); }
 }
 
 // base64 es codificacion, no cifrado
 void BloqueCodificar(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
+  { abrir("BloqueCodificar"); }
   inicio = <CODI> <BASE64> { alg = "base64"; } Saltos()
   { ins = new Cripto.Instruccion(Cripto.Instruccion.CODIFICAR, alg, inicio.beginLine); }   // accion semantica: se crea la instruccion
   (
       ( t = <TEXTO> | t = <LET_M> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
-    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
+    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); declarar(id, "texto codificado (base64)"); }
   )*
   <FIN> ( <CODI> )? Saltos()
   { programa.add(ins); }   // el bloque esta completo: se agrega al programa
+  { cerrar(); }
 }
 
 void BloqueDecodificar(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
+  { abrir("BloqueDecodificar"); }
   inicio = <DECO> <BASE64> { alg = "base64"; } Saltos()
   { ins = new Cripto.Instruccion(Cripto.Instruccion.DECODIFICAR, alg, inicio.beginLine); }   // accion semantica: se crea la instruccion
   (
       ( t = <TEXTO> | t = <LET_C> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
-    | ( t = <RESUL> | t = <LET_M> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
+    | ( t = <RESUL> | t = <LET_M> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); declarar(id, "texto decodificado (base64)"); }
   )*
   <FIN> ( <DECO> )? Saltos()
   { programa.add(ins); }   // el bloque esta completo: se agrega al programa
+  { cerrar(); }
 }
 
 void BloqueHuella(): { Token inicio, t, id; String alg; Cripto.Dato v; Cripto.Instruccion ins; }
 {
+  { abrir("BloqueHuella"); }
   inicio = <HUELLA> alg = AlgoritmoHash() Saltos()
   { ins = new Cripto.Instruccion(Cripto.Instruccion.HUELLA, alg, inicio.beginLine); }   // accion semantica: se crea la instruccion
   (
       ( t = <TEXTO> | t = <LET_M> ) v = Valor() Saltos()  { ins.ponerEntrada(v, t); }
-    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); }
+    | ( t = <RESUL> | t = <LET_C> ) id = <ID>    Saltos()  { ins.ponerSalida(t, id); declarar(id, "huella (" + alg + ")"); }
   )*
   <FIN> ( <HUELLA> )? Saltos()
   { programa.add(ins); }   // el bloque esta completo: se agrega al programa
+  { cerrar(); }
 }
 
 //forma normal de Chomsky
 // regresa el nombre del algoritmo en minusculas para el motor (Cripto.java)
 String AlgoritmoHash(): { Token t; }
 {
+  { abrir("AlgoritmoHash"); }
   ( t = <SHA256> | t = <SHA512> | t = <SHA3> )
-  { return t.image.toLowerCase(); }
+  { cerrar(); return t.image.toLowerCase(); }
 }
 
 // identificar el algoritmo
 void ComandoIdentificar(): { Token t; Cripto.Dato v; }
 {
+  { abrir("ComandoIdentificar"); }
   t = <IDENT> v = Valor() Saltos()
   { programa.add(Cripto.Instruccion.comando(Cripto.Instruccion.IDENTIFICAR, v, t.beginLine)); }
+  { cerrar(); }
 }
 
 //reconocer el algoritmo seleccionado
 // regresa el nombre del algoritmo en minusculas para el motor (Cripto.java)
 String AlgoritmoCifrado(): { Token t; }
 {
+  { abrir("AlgoritmoCifrado"); }
   ( t = <AES128> | t = <AES256> | t = <CHACHA> | t = <CESAR> | t = <VIGNR> | t = <XOR> )
-  { return t.image.toLowerCase(); }
+  { cerrar(); return t.image.toLowerCase(); }
 }
 
 // fuerza bruta de cesar, probar cesar mensaje
 void ComandoProbar(): { Token t; Cripto.Dato v; }
 {
+  { abrir("ComandoProbar"); }
   t = <PROB> <CESAR> v = Valor() Saltos()
   { programa.add(Cripto.Instruccion.comando(Cripto.Instruccion.PROBAR, v, t.beginLine)); }
+  { cerrar(); }
 }
 
 // enviar a pantalla o lector de voz
 void ComandoImprimir(): { Token t; Cripto.Dato v; }
 {
+  { abrir("ComandoImprimir"); }
   t = <IMPR> v = Valor() Saltos()
   { programa.add(Cripto.Instruccion.comando(Cripto.Instruccion.IMPRIMIR, v, t.beginLine)); }
+  { cerrar(); }
 }
 
 // guardar en archivo nombre
 void ComandoGuardar(): { Token t; Cripto.Dato v; Cripto.Dato a = null; Cripto.Instruccion ins; }
 {
+  { abrir("ComandoGuardar"); }
   t = <GUAR> v = Valor() ( <EN> <ARCH> a = Valor() )? Saltos()
   {
     ins = Cripto.Instruccion.comando(Cripto.Instruccion.GUARDAR, v, t.beginLine);
     ins.archivo = a;
     programa.add(ins);
   }
+  { cerrar(); }
 }
 
 //forma normal de Chomsky
 // regresa un Cripto.Dato, la cadena sin comillas, el numero o el nombre de la variable
 Cripto.Dato Valor(): { Token t; }
 {
-    t = <STRING> { return new Cripto.Dato(Cripto.Dato.CADENA, t.image.substring(1, t.image.length() - 1), t.beginLine); }
-  | t = <ID>     { return new Cripto.Dato(Cripto.Dato.VARIABLE, t.image, t.beginLine); }
-  | t = <NUM>    { return new Cripto.Dato(Cripto.Dato.NUMERO, t.image, t.beginLine); }
+  { abrir("Valor"); }
+  ( t = <STRING> { cerrar(); return new Cripto.Dato(Cripto.Dato.CADENA, t.image.substring(1, t.image.length() - 1), t.beginLine); }
+  | t = <ID>     { usar(t); cerrar(); return new Cripto.Dato(Cripto.Dato.VARIABLE, t.image, t.beginLine); }
+  | t = <NUM>    { cerrar(); return new Cripto.Dato(Cripto.Dato.NUMERO, t.image, t.beginLine); }
+  )
 }
