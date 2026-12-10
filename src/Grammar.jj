@@ -38,44 +38,41 @@ public class AuraParser
     List<Cripto.Instruccion> programa = new ArrayList<Cripto.Instruccion>();
 
     /*
-      arbol de derivacion, impreso en formato de arbol desde terminal
-
+      ARBOL SINTACTICO, impreso con el formato del comando tree
       mientras el parser trabaja se guarda el arbol en recorrido preorden:
       cada nodo es una etiqueta con su nivel de profundidad.
+      - abrir("Regla") al empezar una regla agrega un nodo y baja un nivel
+      - cerrar() al terminarla sube un nivel
+      - los tokens no se agregan a mano: JavaCC los encadena con token.next,
+        asi que antes de abrir o cerrar se agregan como hojas los tokens
+        consumidos desde la ultima vez
     */
     List<String>  arbolEtiquetas = new ArrayList<String>();
     List<Integer> arbolNiveles   = new ArrayList<Integer>();
     int nivelActual = 0;
     Token ultimoEnArbol = null;   // ultimo token que ya se agrego como hoja
 
-    // al empezar una regla agrega un nodo y sube un nivel en el arbol impreso
     void abrir(String regla)
     {
-      // construir el arbol de derivacion completo
+      if (regla.startsWith("Bloque") || regla.startsWith("Comando")) bloqueAbandonado = false;  // empezo otra instruccion
+      if (regla.startsWith("Bloque")) { dentroDeBloque = true; nivelBloque = nivelActual; }
       agregarHojas();
-      // agrega las etiquetas de cada token y nombre de produccion
       arbolEtiquetas.add(regla);
-      // agrega los niveles que le respecta a cada linea de codigo
       arbolNiveles.add(nivelActual);
-      // sube un nivel del arbol
       nivelActual++;
     }
 
-    // al terminarla baja un nivel en el arbol impreso
     void cerrar()
     {
-      // sigue construyendo el arbol
       agregarHojas();
-      // baja un nivel del arbol
       nivelActual--;
+      if (dentroDeBloque && nivelActual == nivelBloque) dentroDeBloque = false;   // el bloque termino bien
     }
 
-    // agrega como hojas los tokens consumidos
+    // agrega como hojas los tokens consumidos (token es el ultimo que consumio el parser)
     void agregarHojas()
     {
-      // inicializa el arbol de derivacion
       if (ultimoEnArbol == null) ultimoEnArbol = token;
-      // construye el arbol de derivacion completo
       while (ultimoEnArbol != token)
       {
         ultimoEnArbol = ultimoEnArbol.next;
@@ -84,22 +81,16 @@ public class AuraParser
       }
     }
 
-    // construye la cadena de texto que representa la hoja (el token)
+    // ID hola, STRING 'hola', IMPR (imprimir), NEWL, EOF
     static String etiquetaHoja(Token t)
     {
-      // busca el nombre del token
       String nombre = nombreToken(t.kind);
-
-      // si es una variable, valor numerico o cadena
       if (t.kind == ID || t.kind == NUM || t.kind == STRING) return nombre + " " + t.image;
-      // si es fin del archivo o salto de linea
       if (t.kind == NEWL || t.kind == EOF) return nombre;
-
-      // de lo contrario
       return nombre + " (" + t.image + ")";
     }
 
-    // busca el nombre del token entre las constantes de AuraParserConstants
+    // el nombre del token (IMPR, NEWL...) se busca entre las constantes de AuraParserConstants
     static String nombreToken(int kind)
     {
       for (java.lang.reflect.Field f : AuraParserConstants.class.getFields())
@@ -118,10 +109,7 @@ public class AuraParser
     // antes de regresar a un nivel menor
     boolean esUltimoHijo(int i)
     {
-      // obtiene el nivel en que se ubica el nodo i
       int nivel = arbolNiveles.get(i);
-
-      // comprueba si el nivel del nodo i es diferente
       for (int j = i + 1; j < arbolNiveles.size(); j++)
       {
         if (arbolNiveles.get(j) < nivel)  return true;
@@ -132,21 +120,16 @@ public class AuraParser
 
     void imprimirArbol()
     {
-      System.out.println("\nArbol de derivacion:");
+      System.out.println("\nArbol sintactico:");
       boolean[] ultimoEnNivel = new boolean[arbolNiveles.size() + 1];
-
       for (int i = 0; i < arbolEtiquetas.size(); i++)
       {
         int nivel = arbolNiveles.get(i);
         boolean ultimo = esUltimoHijo(i);
-
         StringBuilder linea = new StringBuilder();
-
         // por cada ancestro: si aun le quedan hermanos se sigue la linea vertical
-        for (int k = 1; k < nivel; k++)
-            linea.append(ultimoEnNivel[k] ? "    " : "│   ");
+        for (int k = 1; k < nivel; k++) linea.append(ultimoEnNivel[k] ? "    " : "│   ");
         if (nivel > 0) linea.append(ultimo ? "└── " : "├── ");
-
         linea.append(arbolEtiquetas.get(i));
         System.out.println(linea);
         ultimoEnNivel[nivel] = ultimo;
@@ -155,7 +138,7 @@ public class AuraParser
 
 
     /*
-      tabla de simbolos
+      TABLA DE SIMBOLOS
       en Aura los simbolos son las variables (ID). Todas son globales porque el lenguaje no tiene funciones ni bloques con alcance propio.
       - una variable se DECLARA cuando es la salida de un bloque (resultado / c / m)
       - una variable se USA cuando aparece como Valor (entrada, clave, imprimir, guardar...)
@@ -164,10 +147,6 @@ public class AuraParser
     */
     Map<String, String[]> tablaSimbolos = new LinkedHashMap<String, String[]>();
 
-    // se rescata la fila del simbolo (variable)
-    //
-    // si no se encuentra en laa tabla de simbolos,
-    // se agrega a la misma tabla
     String[] fila(String nombre)
     {
       String[] f = tablaSimbolos.get(nombre);
@@ -185,7 +164,6 @@ public class AuraParser
       return lista.isEmpty() ? String.valueOf(linea) : lista + ", " + linea;
     }
 
-    // declara la informacion del simbolo dentro de la tabla
     void declarar(Token id, String tipo)
     {
       String[] f = fila(id.image);
@@ -193,14 +171,51 @@ public class AuraParser
       f[1] = agregarLinea(f[1], id.beginLine);
     }
 
-    // metodo para extraer informacion de simbolos
+    // true mientras se lee el nombre en 'guardar x en archivo nombre': ahi un ID que no es una variable
+    // es el nombre del archivo escrito sin comillas (asi lo usa Cripto.java), y no va en la tabla de simbolos
+    boolean nombreDeArchivo = false;
+
     void usar(Token id)
     {
+      if (nombreDeArchivo)
+      {
+        String[] existente = tablaSimbolos.get(id.image);
+        if (existente == null || existente[1].isEmpty()) return;   // es un nombre de archivo, no una variable
+      }
       String[] f = fila(id.image);
       f[2] = agregarLinea(f[2], id.beginLine);
     }
 
-    // rellena los espacios dependiendo el ancho
+    // imprime una tabla con columnas alineadas; el primer renglon es el encabezado
+    static void imprimirTabla(List<String[]> renglones)
+    {
+      int columnas = renglones.get(0).length;
+      int[] ancho = new int[columnas];
+      for (String[] r : renglones)
+        for (int c = 0; c < columnas; c++) ancho[c] = Math.max(ancho[c], r[c].length());
+
+      for (int i = 0; i < renglones.size(); i++)
+      {
+        StringBuilder linea = new StringBuilder();
+        for (int c = 0; c < columnas; c++)
+        {
+          if (c > 0) linea.append(" | ");
+          linea.append(c < columnas - 1 ? rellenar(renglones.get(i)[c], ancho[c]) : renglones.get(i)[c]);
+        }
+        System.out.println(linea);
+        if (i == 0)   // linea separadora bajo el encabezado
+        {
+          StringBuilder sep = new StringBuilder();
+          for (int c = 0; c < columnas; c++)
+          {
+            if (c > 0) sep.append("-+-");
+            for (int k = 0; k < ancho[c]; k++) sep.append('-');
+          }
+          System.out.println(sep);
+        }
+      }
+    }
+
     static String rellenar(String texto, int ancho)
     {
       StringBuilder sb = new StringBuilder(texto);
@@ -208,7 +223,6 @@ public class AuraParser
       return sb.toString();
     }
 
-    // se imprime la tabla de simbolos
     void imprimirTablaSimbolos()
     {
       System.out.println("\nTabla de simbolos:");
@@ -233,30 +247,7 @@ public class AuraParser
         });
       }
 
-      int[] ancho = new int[5];
-      for (String[] r : renglones)
-        for (int c = 0; c < 5; c++) ancho[c] = Math.max(ancho[c], r[c].length());
-
-      for (int i = 0; i < renglones.size(); i++)
-      {
-        StringBuilder linea = new StringBuilder();
-        for (int c = 0; c < 5; c++)
-        {
-          if (c > 0) linea.append(" | ");
-          linea.append(c < 4 ? rellenar(renglones.get(i)[c], ancho[c]) : renglones.get(i)[c]);
-        }
-        System.out.println(linea);
-        if (i == 0)   // linea separadora bajo el encabezado
-        {
-          StringBuilder sep = new StringBuilder();
-          for (int c = 0; c < 5; c++)
-          {
-            if (c > 0) sep.append("-+-");
-            for (int k = 0; k < ancho[c]; k++) sep.append('-');
-          }
-          System.out.println(sep);
-        }
-      }
+      imprimirTabla(renglones);
       System.out.println("Total: " + tablaSimbolos.size() + " simbolo(s)");
     }
 
@@ -290,19 +281,209 @@ public class AuraParser
     // para no reportar EOF dos veces
     boolean eofReportado = false;
 
-    void reportar(Token n)
+    /*
+      reportar(n, esperados) decide el codigo del error y lo anota.
+      Los errores lexicos se distinguen por el caracter (ERROR_CHAR):
+        una comilla simple suelta es un texto sin cerrar (STRING no cruza saltos de linea),
+        una comilla doble es el error de usar comillas dobles,
+        una letra fuera de ASCII es un acento o una enie fuera de comillas.
+      Los sintacticos se clasifican con el conjunto de tokens que el parser esperaba
+      (ParseException.expectedTokenSequences), que es la fila de la matriz predictiva.
+    */
+    void reportar(Token n, Set<Integer> esperados)
     {
       if (n.kind == EOF) { if (eofReportado) return; eofReportado = true; }
-      errores++;
-      String tipo;
-      if (n.kind == ERROR_CHAR) { tipo = "Error lexico"; errores_lexicos++; }
-      else                      { tipo = "Error sintactico"; errores_sintacticos++; }
 
-      String detalle = (n.kind == EOF) ? "falta el punto final del programa"
-                                       : "no se esperaba " + describir(n);
-      if (n.kind == EOF && n.beginLine == 0) detalle = "el archivo esta vacio";
-      System.out.println("Error " + errores + ": " + tipo + " en linea " + n.beginLine
-                         + ", columna " + n.beginColumn + ": " + detalle);
+      if (n.kind == ERROR_CHAR)
+      {
+        String c = n.image;
+        if (c.equals("'"))
+          anotarError("LEX-02", "lexico", n, "no se esperaba " + describir(n), "texto sin cerrar",
+                      "falta la comilla simple de cierre; un texto va entre comillas simples en una sola linea");
+        else if (c.equals("\""))
+          anotarError("LEX-03", "lexico", n, "no se esperaba " + describir(n), "comillas dobles",
+                      "los textos van entre comillas simples, por ejemplo 'hola'");
+        else if (c.charAt(0) > 127)
+          anotarError("LEX-04", "lexico", n, "no se esperaba " + describir(n), "acento o enie fuera de comillas",
+                      "fuera de comillas solo se aceptan letras sin acento, digitos y guion bajo");
+        else
+          anotarError("LEX-01", "lexico", n, "no se esperaba " + describir(n), "caracter no valido", null);
+        return;
+      }
+      if (n.kind == EOF && n.beginLine == 0)
+      { anotarError("SIN-03", "sintactico", n, "el archivo esta vacio", "archivo vacio", null); return; }
+      if (n.kind == EOF)
+      { anotarError("SIN-02", "sintactico", n, "falta el punto final del programa", "falta el punto final", null); return; }
+
+      String detalle = "no se esperaba " + describir(n);
+      String lista = (esperados == null || esperados.isEmpty()) ? null : "se esperaba: " + listaEsperados(esperados);
+      Set<Integer> e = (esperados == null) ? new HashSet<Integer>() : esperados;
+
+      // el punto final ya se leyo y lo que sigue esta en otra linea
+      boolean despuesDelPunto = e.contains(EOF) && n.kind != NEWL && ultimoAceptado != null
+                                && (ultimoAceptado.kind == NEWL || n.beginLine > ultimoAceptado.beginLine);
+
+      if (despuesDelPunto)
+        anotarError("SIN-10", "sintactico", n, detalle, "hay instrucciones despues del punto final", null);
+      else if (e.contains(FIN) && (INICIOS.contains(n.kind) || n.kind == PUNTO))
+        anotarError("SIN-04", "sintactico", n, detalle, "falta 'fin' para cerrar el bloque", lista);
+      else if (e.containsAll(INICIOS))
+        anotarError("SIN-01", "sintactico", n, detalle, "la linea no empieza con una instruccion", lista);
+      else if (e.contains(NEWL) && !e.contains(FIN) && BLOQUES.contains(n.kind) && !Collections.disjoint(e, BLOQUES))
+        anotarError("SIN-06", "sintactico", n, detalle, "el cierre no corresponde al bloque", lista);
+      else if (n.kind == PUNTO && ultimoAceptado != null && ultimoAceptado.kind == NUM)
+        anotarError("SIN-05", "sintactico", n, detalle, "numero con decimales", "los numeros de Aura son enteros, sin punto decimal");
+      else if (e.contains(NEWL) && !e.contains(FIN) && n.kind != NEWL)
+        anotarError("SIN-05", "sintactico", n, detalle, "sobra un elemento al final de la linea", lista);
+      else if (e.contains(STRING) && e.contains(ID) && e.contains(NUM))
+        anotarError("SIN-07", "sintactico", n, detalle, "falta un valor (texto, numero o variable)", lista);
+      else if (e.size() == 1 && e.contains(ID))
+        anotarError("SIN-08", "sintactico", n, detalle, "se esperaba un nombre de variable", lista);
+      else if (!e.isEmpty() && ALGORITMOS.containsAll(e))
+        anotarError("SIN-09", "sintactico", n, detalle, "falta el algoritmo o no corresponde a la operacion", lista);
+      else if (e.contains(FIN) && CAMPOS.contains(n.kind))
+        anotarError("SIN-01", "sintactico", n, detalle, "el campo no corresponde a este bloque", lista);
+      else if (e.contains(FIN) && (n.kind == STRING || n.kind == ID || n.kind == NUM))
+        anotarError("SIN-01", "sintactico", n, detalle, "falta el nombre del campo antes del valor", lista);
+      else
+        anotarError("SIN-01", "sintactico", n, detalle, "token inesperado", lista);
+    }
+
+    // grupos de tokens para clasificar los errores sintacticos
+    static final Set<Integer> INICIOS = new HashSet<Integer>(Arrays.asList(
+        CIFR, DESC, CODI, DECO, HUELLA, IDENT, PROB, IMPR, GUAR));
+    static final Set<Integer> BLOQUES = new HashSet<Integer>(Arrays.asList(CIFR, DESC, CODI, DECO, HUELLA));
+    static final Set<Integer> ALGORITMOS = new HashSet<Integer>(Arrays.asList(
+        AES128, AES256, CHACHA, CESAR, VIGNR, XOR, BASE64, SHA256, SHA512, SHA3));
+
+    // nombre de un token esperado, en palabras (con su forma corta si la tiene)
+    static String palabraEsperada(int kind)
+    {
+      switch (kind)
+      {
+        case NEWL:   return "un salto de linea";
+        case PUNTO:  return "el punto final";
+        case STRING: return "un texto entre comillas";
+        case ID:     return "un nombre de variable";
+        case NUM:    return "un numero";
+        case CIFR:   return "cifrar (cif)";
+        case DESC:   return "descifrar (dcif)";
+        case CODI:   return "codificar (cod)";
+        case DECO:   return "decodificar (dcod)";
+        case HUELLA: return "huella (h)";
+        case IDENT:  return "identificar (ident)";
+        case IMPR:   return "imprimir (impr)";
+        case GUAR:   return "guardar (guar)";
+        case ARCH:   return "archivo (arch)";
+        default:     return tokenImage[kind].replace("\"", "");   // palabras de una sola forma: "fin", "m", "aes256"...
+      }
+    }
+
+    // "a, b o c" en el orden de los tokens
+    static String listaEsperados(Set<Integer> esperados)
+    {
+      List<Integer> orden = new ArrayList<Integer>(esperados);
+      Collections.sort(orden);
+      List<String> palabras = new ArrayList<String>();
+      for (int k : orden) if (k != EOF) palabras.add(palabraEsperada(k));
+      if (palabras.size() == 1) return palabras.get(0);
+      return String.join(", ", palabras.subList(0, palabras.size() - 1)) + " o " + palabras.get(palabras.size() - 1);
+    }
+
+    // primer token de cada secuencia esperada: es lo que el parser aceptaba en ese punto
+    static Set<Integer> esperados(ParseException e)
+    {
+      Set<Integer> r = new HashSet<Integer>();
+      if (e.expectedTokenSequences != null)
+        for (int[] secuencia : e.expectedTokenSequences)
+          if (secuencia.length > 0) r.add(secuencia[0]);
+      return r;
+    }
+
+    /*
+      TABLA DE ERRORES
+      cada error se imprime en cuanto se detecta (para que el lector de pantalla lo diga en orden)
+      y ademas se guarda en esta lista para mostrar al final una tabla con todos los errores.
+      cada fila es un arreglo: [0] codigo, [1] tipo, [2] linea, [3] columna, [4] lexema, [5] descripcion
+
+      catalogo de codigos:
+        LEX-01  caracter no valido (token ERROR_CHAR)
+        LEX-02  texto sin cerrar (comilla simple sin pareja)
+        LEX-03  comillas dobles en lugar de simples
+        LEX-04  letra con acento o enie fuera de comillas
+        SIN-01  token inesperado (por ejemplo, una linea que no empieza con una instruccion)
+        SIN-02  falta el punto final del programa
+        SIN-03  el archivo esta vacio
+        SIN-04  falta 'fin' para cerrar un bloque
+        SIN-05  sobra un elemento al final de la linea
+        SIN-06  el cierre no corresponde al bloque (fin dcif en un bloque cif)
+        SIN-07  falta un valor (texto, numero o variable)
+        SIN-08  se esperaba un nombre de variable
+        SIN-09  falta el algoritmo o no corresponde a la operacion
+        SIN-10  hay instrucciones despues del punto final
+    */
+    List<String[]> tablaErrores = new ArrayList<String[]>();
+
+    static final int MAX_ERRORES = 50;   // despues de este numero ya no se reportan mas errores
+    boolean limiteAvisado = false;
+
+    /*
+      mensaje: lo que se imprime en la linea del error (no se esperaba ...)
+      categoria: descripcion corta del tipo de problema, va en la tabla de errores
+      ayuda: segunda linea opcional, con lo que se esperaba o una sugerencia
+    */
+    void anotarError(String codigo, String tipo, Token n, String mensaje, String categoria, String ayuda)
+    {
+      if (errores >= MAX_ERRORES)
+      {
+        if (!limiteAvisado)
+        {
+          System.out.println("Se alcanzo el maximo de " + MAX_ERRORES + " errores: no se reportan mas. Corrige estos y vuelve a analizar.");
+          limiteAvisado = true;
+        }
+        return;
+      }
+      errores++;
+      if (tipo.equals("lexico")) errores_lexicos++;
+      else                       errores_sintacticos++;
+
+      System.out.println("Error " + errores + ": Error " + tipo + " en linea " + n.beginLine
+                         + ", columna " + n.beginColumn + ": " + mensaje);
+      if (ayuda != null)
+        System.out.println("    " + Character.toUpperCase(ayuda.charAt(0)) + ayuda.substring(1) + ".");
+
+      String lexema = (n.kind == EOF || n.image == null || n.image.isEmpty()) ? "-"
+                    : (n.kind == NEWL) ? "salto de linea" : n.image;
+      tablaErrores.add(new String[] { codigo, tipo, String.valueOf(n.beginLine), String.valueOf(n.beginColumn), lexema, categoria });
+    }
+
+    void imprimirTablaErrores()
+    {
+      System.out.println("\nTabla de errores:");
+      if (tablaErrores.isEmpty())
+      {
+        System.out.println("Sin errores.");
+        return;
+      }
+
+      // se ordenan por posicion (linea y columna) para leerlos en el orden del archivo
+      List<String[]> ordenados = new ArrayList<String[]>(tablaErrores);
+      Collections.sort(ordenados, new Comparator<String[]>() {
+        public int compare(String[] a, String[] b)
+        {
+          int l = Integer.parseInt(a[2]) - Integer.parseInt(b[2]);
+          return (l != 0) ? l : Integer.parseInt(a[3]) - Integer.parseInt(b[3]);
+        }
+      });
+
+      List<String[]> renglones = new ArrayList<String[]>();
+      renglones.add(new String[] { "Codigo", "Tipo", "Linea", "Columna", "Lexema", "Descripcion" });
+      renglones.addAll(ordenados);
+      imprimirTabla(renglones);
+      System.out.println("Total: " + errores + " error(es): " + errores_lexicos + " lexico(s) y "
+                         + errores_sintacticos + " sintactico(s)");
+      if (omitidosCascada > 0)
+        System.out.println("Se omitieron " + omitidosCascada + " error(es) en cascada, que eran consecuencia de un error anterior en un bloque.");
     }
 
     /*
@@ -313,16 +494,49 @@ public class AuraParser
 	el Init sigue hasta al final y muestra el total de errores
     */
    
+    /*
+      ERRORES EN CASCADA: cuando un error ocurre dentro de un bloque, el parser abandona el bloque
+      y las lineas siguientes del mismo bloque (sus campos y su 'fin') ya no tienen bloque abierto.
+      Esos errores son consecuencia del primero, asi que no se reportan; solo se cuentan.
+    */
+    Token ultimoAceptado = null;       // ultimo token aceptado antes del error actual
+    Token ultimoError = null;          // token que causo el error anterior
+    boolean dentroDeBloque = false;    // se esta leyendo un bloque (lo marca abrir)
+    int nivelBloque = -1;              // nivel del arbol donde se abrio el bloque
+    boolean bloqueAbandonado = false;  // hubo un error dentro de un bloque y no ha empezado otra instruccion
+    int omitidosCascada = 0;
+
+    static final Set<Integer> CAMPOS = new HashSet<Integer>(Arrays.asList(
+        TEXTO, CLAV, RESUL, LET_M, LET_K, LET_C, FIN));
+
     void error_skipto(ParseException e)
     {
       Token n = e.currentToken.next;   // primer token que causo el error
-      reportar(n);
+      ultimoAceptado = e.currentToken; // ultimo token que el parser si acepto
+      nombreDeArchivo = false;         // por si el error ocurrio leyendo el nombre de un archivo
+
+      // consecuencias de un error anterior: los campos de un bloque abandonado, o lo que sigue
+      // en la misma linea a un punto que se leyo como fin del programa (por ejemplo k 3.5)
+      boolean cascada = (bloqueAbandonado && CAMPOS.contains(n.kind))
+                        || (ultimoError != null && ultimoError.kind == PUNTO && n.beginLine == ultimoError.beginLine);
+      if (cascada) omitidosCascada++;
+      else reportar(n, esperados(e));
+      ultimoError = n;
+      if (dentroDeBloque) { bloqueAbandonado = true; dentroDeBloque = false; }
 
       // descartar el resto de la linea (sin comerse el punto final)
+      // despues de una comilla sin cerrar o de una comilla doble, el resto de la linea es el texto
+      // que se quiso escribir: se reporta una sola vez y no caracter por caracter
+      boolean textoSinCerrar = (n.kind == ERROR_CHAR && (n.image.equals("'") || n.image.equals("\"")));
       while (getToken(1).kind != NEWL && getToken(1).kind != PUNTO && getToken(1).kind != EOF)
       {
         Token t = getNextToken();
-        if (t != n && t.kind == ERROR_CHAR) reportar(t);   // otros errores lexicos en la misma linea
+        // otros errores lexicos en la misma linea
+        if (t != n && t.kind == ERROR_CHAR && !textoSinCerrar)
+        {
+          reportar(t, null);
+          if (t.image.equals("'") || t.image.equals("\"")) textoSinCerrar = true;
+        }
       }
       // consumir el salto de linea (sincronizador) y las lineas vacias que sigan
       while (getToken(1).kind == NEWL) getNextToken();
@@ -332,45 +546,147 @@ public class AuraParser
     // main
     public static void main(String[] args) throws Exception
     {
-      File archivo_seleccionado= null;
-
-      //para hacer seleccion del archivo en terminal o gui
-      if(args.length > 0)
+      // opciones: el archivo es el primer argumento que no empieza con '-'
+      //   -matriz   imprime la matriz predictiva LL(1) y la guarda en archivos .csv
+      //   -traza    imprime la traza del analisis LL(1) del programa
+      //   -menu     abre un menu numerado por terminal
+      boolean verMatriz = false, verTraza = false, usarMenu = false;
+      String rutaArchivo = null;
+      for (String a : args)
       {
-        archivo_seleccionado = new File(args[0]);
+        if (a.equalsIgnoreCase("-matriz"))       verMatriz = true;
+        else if (a.equalsIgnoreCase("-traza"))   verTraza = true;
+        else if (a.equalsIgnoreCase("-menu"))    usarMenu = true;
+        else if (a.startsWith("-"))
+        {
+          System.out.println("Opcion desconocida: " + a + ". Las opciones validas son -matriz, -traza y -menu.");
+          return;
+        }
+        else if (rutaArchivo == null) rutaArchivo = a;
+      }
+
+      if (usarMenu)
+      {
+        menu(rutaArchivo == null ? null : new File(rutaArchivo));
+        return;
+      }
+
+      File archivo_seleccionado;
+      //para hacer seleccion del archivo en terminal o gui
+      if(rutaArchivo != null)
+      {
+        archivo_seleccionado = new File(rutaArchivo);
         System.out.println("Uso por terminal...");
       }
       else
       {
-        // por si se va a ocupar el GUI, se abrira el selector de archivos
         System.out.println("Uso por GUI");
-        try
+        archivo_seleccionado = elegirConVentana();
+        if (archivo_seleccionado == null)
         {
-          // basado desde Guia de Uso: El Proyecto CompiladorGO proporcionado con el manual
-          //  https://github.com/AscCrs/CompiladorGO
-          JFileChooser fileChooser = new JFileChooser();
-          FileNameExtensionFilter filter = new FileNameExtensionFilter("Archivos Aura (*.aura, *.txt)", "aura", "txt");
-          fileChooser.setFileFilter(filter);
-
-          int returnValue = fileChooser.showOpenDialog(null);
-          if (returnValue == JFileChooser.APPROVE_OPTION)
-          {
-            archivo_seleccionado = fileChooser.getSelectedFile();
-          }
-          else
-          {
-            System.out.println("Operacion cancelada: no se selecciono ningun archivo");
-            System.out.println("Saliendo de Aura....");
-            return;
-          }
-        }
-        // fin intentar de abrir archivo desde gui jsjsj
-        catch(java.awt.HeadlessException e)
-        {
-          System.err.println(e);
+          System.out.println("Saliendo de Aura....");
           return;
         }
       }
+      analizar(archivo_seleccionado, verMatriz, verTraza);
+    }
+
+    // abre el selector de archivos; regresa null si se cancela o si no hay entorno grafico
+    static File elegirConVentana()
+    {
+      try
+      {
+        // basado desde Guia de Uso: El Proyecto CompiladorGO proporcionado con el manual
+        //  https://github.com/AscCrs/CompiladorGO
+        JFileChooser fileChooser = new JFileChooser();
+        FileNameExtensionFilter filter = new FileNameExtensionFilter("Archivos Aura (*.aura, *.txt)", "aura", "txt");
+        fileChooser.setFileFilter(filter);
+
+        int returnValue = fileChooser.showOpenDialog(null);
+        if (returnValue == JFileChooser.APPROVE_OPTION) return fileChooser.getSelectedFile();
+        System.out.println("Operacion cancelada: no se selecciono ningun archivo");
+        return null;
+      }
+      // fin intentar de abrir archivo desde gui jsjsj
+      catch(java.awt.HeadlessException e)
+      {
+        System.out.println("No se puede abrir la ventana porque no hay entorno grafico. Escribe la ruta del archivo.");
+        return null;
+      }
+    }
+
+    /*
+      MENU POR TERMINAL (opcion -menu)
+      un menu numerado, sin dibujos ni marcos, para que el lector de pantalla lea cada opcion
+      en su propia linea y se elija escribiendo solo un numero
+    */
+    static void menu(File archivo) throws Exception
+    {
+      Scanner entrada = new Scanner(System.in, "UTF-8");
+      while (true)
+      {
+        System.out.println("\nAura v1.0, menu principal.");
+        System.out.println("Archivo actual: " + (archivo == null ? "ninguno" : archivo.getPath()) + ".");
+        System.out.println("1. Elegir archivo escribiendo su ruta");
+        System.out.println("2. Elegir archivo con una ventana");
+        System.out.println("3. Analizar y ejecutar el programa");
+        System.out.println("4. Analizar y ver la matriz predictiva");
+        System.out.println("5. Analizar y ver la traza del analisis LL(1)");
+        System.out.println("6. Analizar y ver la matriz y la traza");
+        System.out.println("7. Ver el programa con numero de linea");
+        System.out.println("0. Salir");
+        System.out.println("Escribe el numero de una opcion y presiona Enter:");
+
+        if (!entrada.hasNextLine()) break;            // se cerro la entrada
+        String opcion = entrada.nextLine().trim();
+
+        if (opcion.equals("0")) break;
+        else if (opcion.equals("1"))
+        {
+          System.out.println("Escribe la ruta del archivo:");
+          if (!entrada.hasNextLine()) break;
+          String ruta = entrada.nextLine().trim();
+          if (!ruta.isEmpty()) archivo = new File(ruta);
+        }
+        else if (opcion.equals("2"))
+        {
+          File f = elegirConVentana();
+          if (f != null) archivo = f;
+        }
+        else if (opcion.matches("[3-7]"))
+        {
+          if (archivo == null)
+          {
+            System.out.println("Primero elige un archivo con la opcion 1 o 2.");
+            continue;
+          }
+          if (opcion.equals("7")) verPrograma(archivo);
+          else analizar(archivo, opcion.equals("4") || opcion.equals("6"), opcion.equals("5") || opcion.equals("6"));
+        }
+        else System.out.println("Opcion no valida: escribe un numero del 0 al 7.");
+      }
+      System.out.println("Hasta luego.");
+    }
+
+    // muestra el programa linea por linea, con su numero, para ubicar los errores
+    static void verPrograma(File archivo)
+    {
+      try
+      {
+        List<String> lineas = Files.readAllLines(archivo.toPath(), StandardCharsets.UTF_8);
+        System.out.println("\nPrograma " + archivo.getName() + ", " + lineas.size() + " linea(s):");
+        for (int i = 0; i < lineas.size(); i++)
+          System.out.println("Linea " + (i + 1) + ": " + (lineas.get(i).trim().isEmpty() ? "(vacia)" : lineas.get(i)));
+      }
+      catch (IOException e)
+      {
+        System.out.println("Error: no se pudo leer el archivo " + archivo.getPath());
+      }
+    }
+
+    // analisis completo de un archivo: lexico, sintactico, tablas y ejecucion
+    static void analizar(File archivo_seleccionado, boolean verMatriz, boolean verTraza) throws Exception
+    {
         // abrir el archivo
         String fileName = archivo_seleccionado.getAbsolutePath();
         System.out.println("Aura v1.0");
@@ -430,39 +746,57 @@ public class AuraParser
           //parser.Init(); // evaluación sintactica
           try { parser.Init(); } catch (ParseException e) { parser.error_skipto(e); }
 
-          //System.out.println("Se compilo de forma exitosa sin ningun error :D"); 
-         
-           //System.out.println(parser.errores == 0 ? "Se compilo de forma exitosa sin ningun error :D" : "Compilacion terminada con " + parser.errores + " error(es)"); 
-        
-        /* manejo de errores para el lector de pantalla,
-           segun las diapositivas, el compilador debe detectar, reportar(con línea y columba), recuperar
-           sin colapsar  y mostrar un informe
-        
-        catch (ParseException e)
-        {
-         // errores sintacticos
+          // ARBOL SINTACTICO: solo si no hubo errores, porque si no estaria incompleto
+          if (parser.errores == 0)
+          {
+            System.out.println("Se analizo de forma exitosa sin ningun error :D");
+            parser.imprimirArbol();
+          }
+          else
+            System.out.println("\nNo se imprime el arbol sintactico porque el programa tiene errores lexicos o sintacticos.");
 
-         Token n = e.currentToken.next;
-         // System.out.println("Error Sintactico:" + e.getMessage());
-	       System.out.println("Error en linea " + n.beginLine + ", columna "
-                          + n.beginColumn + ": no se esperaba " + describir(n));
-        }
-        */
+          parser.imprimirTablaSimbolos();
+          parser.imprimirTablaErrores();
 
+          // MATRIZ PREDICTIVA Y TRAZA LL(1) (opciones -matriz y -traza)
+          if (verMatriz || verTraza)
+          {
+            MatrizPredictiva matriz = new MatrizPredictiva();
+            if (verMatriz)
+            {
+              matriz.imprimir();
+              File carpeta = archivo_seleccionado.getAbsoluteFile().getParentFile();
+              try
+              {
+                matriz.guardarCsv(new File(carpeta, "matriz_predictiva.csv"), new File(carpeta, "first_follow.csv"));
+                System.out.println("\nMatriz guardada en: " + new File(carpeta, "matriz_predictiva.csv").getAbsolutePath());
+                System.out.println("FIRST y FOLLOW guardados en: " + new File(carpeta, "first_follow.csv").getAbsolutePath());
+              }
+              catch (IOException e)
+              {
+                // en Windows un .csv abierto en Excel esta bloqueado
+                System.out.println("\nNo se pudieron guardar los archivos .csv (si estan abiertos en otro programa, cierralos): " + e.getMessage());
+              }
+            }
+            if (verTraza)
+            {
+              matriz.traza(fuente);
+              // la traza solo revisa la estructura: no debe leerse como "el programa esta bien"
+              if (parser.errores > 0)
+                System.out.println("Aviso: la traza LL(1) solo revisa la estructura del programa. El analisis completo encontro "
+                                   + parser.errores + " error(es), revisa la tabla de errores.");
+            }
+          }
 
 	  // informe final, muestra todos los errores dependiendo de su tipo
           if (parser.errores > 0)
           {
-            System.out.println("Analisis terminado con " + parser.errores + " error(es): "
+            System.out.println("\nAnalisis terminado con " + parser.errores + " error(es): "
                                + parser.errores_lexicos + " lexico(s) y "
                                + parser.errores_sintacticos + " sintactico(s)");
-            System.out.println("\nEl programa no se ejecuto porque tiene errores lexicos o sintacticos.");
+            System.out.println("\nEl programa no se ejecuto porque tiene errores.");
             return; // el programa no se ejecuta porque tiene errores jsdj
           }
-          // si si todo sale bien, ejecuta
-          System.out.println("Se analizo de forma exitosa sin ningun error :D");
-          parser.imprimirArbol(); // solo si no hubo errores, si no estaria incompleto
-          parser.imprimirTablaSimbolos();
 
           // ejecuta solo si el analisis salio sin errores)
 	  System.out.println("\nEjecutando programa........");
@@ -731,7 +1065,7 @@ void ComandoImprimir(): { Token t; Cripto.Dato v; }
 void ComandoGuardar(): { Token t; Cripto.Dato v; Cripto.Dato a = null; Cripto.Instruccion ins; }
 {
   { abrir("ComandoGuardar"); }
-  t = <GUAR> v = Valor() ( <EN> <ARCH> a = Valor() )? Saltos()
+  t = <GUAR> v = Valor() ( <EN> <ARCH> { nombreDeArchivo = true; } a = Valor() { nombreDeArchivo = false; } )? Saltos()
   {
     ins = Cripto.Instruccion.comando(Cripto.Instruccion.GUARDAR, v, t.beginLine);
     ins.archivo = a;

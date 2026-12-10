@@ -1,0 +1,22 @@
+; tabla de simbolos: cada variable con su tipo, donde se declara y donde se usa
+cif chacha20
+m 'buenosdias'
+k 'clavesin'
+c secreto
+fin cif
+
+dcif chacha20
+c secreto
+k 'clavesin'
+m recuperado
+fin dcif
+
+h sha256
+m recuperado
+c huellita
+fin h
+
+impr recuperado
+impr huellita
+guar secreto en arch 'secreto.txt'
+.

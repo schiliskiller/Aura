@@ -1,0 +1,16 @@
+; la palabra despues de 'fin' es opcional:
+; en la misma linea que 'fin' es el cierre del bloque,
+; en la linea siguiente es el inicio de un bloque nuevo
+cif cesar
+m 'hola'
+k 3
+c a
+fin cif
+cif cesar
+m 'adios'
+k 5
+c b
+fin
+impr a
+impr b
+.

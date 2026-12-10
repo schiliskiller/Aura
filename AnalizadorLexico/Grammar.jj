@@ -1,0 +1,437 @@
+/* AURA v1.0 
+* lenguaje creado por Martha Denisse Lara Xocuis y Alan Martinez Schleske 2026
+* se ocupo de guia el Manual_analisis_lexico.pdf, materiales proporcionados por la docente y la documentacion oficial de javaCC
+* EE: Lenguajes Formales y Compiladores
+*/
+
+
+/*
+https://javacc.github.io/javacc/tutorials/examples.html
+https://cs.lmu.edu/~ray/notes/javacc/
+https://javacc.github.io/javacc/tutorials/examples.html#javacc-example-1
+https://github.com/javacc/javacc/blob/master/docs/tutorials/index.md
+https://javacc.github.io/javacc/documentation/grammar.html
+*/
+
+options{
+  IGNORE_CASE = true; // para que no importe mayusculas o min
+  STATIC = false; // instanciar el parser con new AuraParser
+}
+
+/* -------- aqui comienza el PARSER */
+PARSER_BEGIN(AuraParser)
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
+import javax.swing.JFileChooser;
+import javax.swing.filechooser.FileNameExtensionFilter;
+
+public class AuraParser
+{
+    int errores = 0; // errores totales
+    int errores_lexicos = 0; // caracteres q no estan en los tokens, (ERROR_CHAR)
+    int errores_sintacticos = 0; // tokens validos pero en un orden que la gramatica no acepta
+
+    /*
+      las diapositivas dicen que un compilador no solo debe detectar errores, sino reportar
+      de forma clara al usuario, es por eso que este método traduce identificadores a espaniol
+      para que el usuario entienda que fue lo que falló
+
+      se revisó la documentacion de javacc sobre la clase Token
+      t.kind guarda el tipo de token y se hizo un if sencillo de constantes
+      de AuraParserConstants para checar si es NEWL o EFO antes de imprimir
+      con t.image
+    */
+    
+    static String describir(Token t)
+    {
+      if (t.kind == AuraParserConstants.NEWL) return "salto de linea";
+      if (t.kind == AuraParserConstants.EOF)  return "fin del archivo";
+      if (t.kind == AuraParserConstants.ERROR_CHAR) return "caracter no valido '" + t.image + "'";
+      return "'" + t.image + "'";
+    }
+
+    /*
+	reportar() reporta con un numero de error y el tipo del error,
+	el tipo se decide con el token que causo el error, si es tipo ERROR_CHAR entonces
+	el problema es el lexico; por otro lado si es un token valido fuera de lugar,
+	es sintactico
+    */
+
+    void reportar(Token n)
+    {
+      errores++;
+      String tipo;
+      if (n.kind == ERROR_CHAR) { tipo = "Error lexico"; errores_lexicos++; }
+      else                      { tipo = "Error sintactico"; errores_sintacticos++; }
+
+      String detalle = (n.kind == EOF) ? "falta el punto final del programa"
+                                       : "no se esperaba " + describir(n);
+      System.out.println("Error " + errores + ": " + tipo + " en linea " + n.beginLine
+                         + ", columna " + n.beginColumn + ": " + detalle);
+    }
+
+    /*
+	modo pánico,
+	el parser lanza ParseException y el catch de init se va para aca a esta función,
+	se imprime el error con su número, tipo, linea y columna,
+	se descartan tokens hasta el salto de linea que es delimitador
+	el Init sigue hasta al final y muestra el total de errores
+    */
+   
+    void error_skipto(ParseException e)
+    {
+      Token n = e.currentToken.next;   // primer token que causo el error
+      reportar(n);
+
+      // descartar el resto de la linea (sin comerse el punto final)
+      while (getToken(1).kind != NEWL && getToken(1).kind != PUNTO && getToken(1).kind != EOF)
+      {
+        Token t = getNextToken();
+        if (t != n && t.kind == ERROR_CHAR) reportar(t);   // otros errores lexicos en la misma linea
+      }
+      // consumir el salto de linea (sincronizador) y las lineas vacias que sigan
+      while (getToken(1).kind == NEWL) getNextToken();
+    }
+
+
+    // main
+    public static void main(String[] args) throws Exception
+    {
+      File archivo_seleccionado= null;
+
+      //para hacer seleccion del archivo en terminal o gui
+      if(args.length > 0)
+      {
+        archivo_seleccionado = new File(args[0]);
+        System.out.println("Uso por terminal...");
+      }
+      else
+      {
+        // por si se va a ocupar el GUI, se abrira el selector de archivos
+        System.out.println("Uso por GUI");
+        try
+        {
+          // basado desde Guia de Uso: El Proyecto CompiladorGO proporcionado con el manual
+          //  https://github.com/AscCrs/CompiladorGO
+          JFileChooser fileChooser = new JFileChooser();
+          FileNameExtensionFilter filter = new FileNameExtensionFilter("Archivos Aura (*.aura, *.txt)", "aura", "txt");
+          fileChooser.setFileFilter(filter);
+
+          int returnValue = fileChooser.showOpenDialog(null);
+          if (returnValue == JFileChooser.APPROVE_OPTION)
+          {
+            archivo_seleccionado = fileChooser.getSelectedFile();
+          }
+          else
+          {
+            System.out.println("Operacion cancelada: no se selecciono ningun archivo");
+            System.out.println("Saliendo de Aura....");
+            return;
+          }
+        }
+        // fin intentar de abrir archivo desde gui jsjsj
+        catch(java.awt.HeadlessException e)
+        {
+          System.err.println(e);
+          return;
+        }
+      }
+        // abrir el archivo
+        String fileName = archivo_seleccionado.getAbsolutePath();
+        System.out.println("Aura v1.0");
+        System.out.println("Archivo: " + fileName + "\n");
+
+        //String[] extension = fileName.split("\\.");
+        String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
+        if(!extension.equals("aura") && !extension.equals("txt"))
+        {
+         // System.out.println(extension[1]);
+          System.out.println("Error: el archivo no es un .aura o un .txt");
+          System.out.println("Saliendo de Aura...");
+          return;
+
+        }
+
+        // si todo sale bien, ahora si compila jejej
+        System.out.println("Leyendo codigo fuente...");
+
+        // se lee todo el archivo
+        String fuente = new String(Files.readAllBytes(archivo_seleccionado.toPath()), StandardCharsets.UTF_8);
+
+        try
+        {
+          // analisis lexico
+          AuraParserTokenManager lexer = new AuraParserTokenManager(new SimpleCharStream(new StringReader(fuente)));
+          Token token;
+          int count = 1;
+
+          while ((token = lexer.getNextToken()).kind != AuraParserConstants.EOF)
+          {
+            // adaptado para lectura por voz y línea Braille
+            System.out.println("Token " + count + ": " + describir(token) + " en Linea " + token.beginLine + ", Columna " + token.beginColumn + ".");
+            count++;
+          }
+
+          // seimprime el fin de archivo para accesibilidad
+          System.out.println("Token " + count + ": " + describir(token) + " en Linea " + token.beginLine + ", Columna " + token.beginColumn + ".");
+
+          // analisis sintactico:
+          // instanciar parser generado por javacc
+          AuraParser parser = new AuraParser(new StringReader(fuente));
+          //parser.Init(); // evaluación sintactica
+          try { parser.Init(); } catch (ParseException e) { parser.error_skipto(e); }
+
+          //System.out.println("Se compilo de forma exitosa sin ningun error :D"); 
+         
+           //System.out.println(parser.errores == 0 ? "Se compilo de forma exitosa sin ningun error :D" : "Compilacion terminada con " + parser.errores + " error(es)"); 
+        
+        /* manejo de errores para el lector de pantalla,
+           segun las diapositivas, el compilador debe detectar, reportar(con línea y columba), recuperar
+           sin colapsar  y mostrar un informe
+        
+        catch (ParseException e)
+        {
+         // errores sintacticos
+
+         Token n = e.currentToken.next;
+         // System.out.println("Error Sintactico:" + e.getMessage());
+	       System.out.println("Error en linea " + n.beginLine + ", columna "
+                          + n.beginColumn + ": no se esperaba " + describir(n));
+        }
+        */
+
+
+	  // informe final, muestra todos los errores dependiendo de su tipo
+	  if (parser.errores == 0)
+            System.out.println("Se analizo de forma exitosa sin ningun error :D");
+          else
+            System.out.println("Analisis terminado con " + parser.errores + " error(es): "
+                               + parser.errores_lexicos + " lexico(s) y "
+                               + parser.errores_sintacticos + " sintactico(s)");
+        }
+        catch (TokenMgrError e)
+        {
+         // errores lexicos 
+         System.out.println("Error:" + e.getMessage()); 
+        }        
+    }
+}
+
+PARSER_END(AuraParser)
+
+/*------------- comienzo de ANALISIS LEXICO */
+
+//bloque SKIP, se ignoran espacios, tabuladores y retornos
+
+<DEFAULT> SKIP:
+{
+  " "   // espacio
+| "\t"  // tabulador
+| "\r"  // retorno de carro
+}
+
+// reconocer los comentarios de línea que inician con ; 
+// este va antes del bloque token
+SPECIAL_TOKEN: {
+    < COMM_LIN : ";" (~["\n","\r"])*      >   // ya no se come el salto de linea
+}
+
+// palabras reservadas
+
+// javacc asigna la prioridad segun el orden de aparicion en el archivo, ademas, las etiquetas de los tokens deben seguir las reglas de identificadores (comenzar con una letra o un guión bajo)
+
+TOKEN: {
+    // palabras reservadas, tokenizacion
+
+    // acciones  y sus atajo
+    < CIFR  : "cifrar"      | "cif"       >
+|   < DESC  : "descifrar"   | "dcif"      >
+|   < CODI  : "codificar"   | "cod"       >
+|   < DECO  : "decodificar" | "dcod"      >
+|   < PROB  : "probar"                    >
+|   < HUELLA: "huella"      | "h"         >
+|   < IDENT : "identificar" | "ident"     >
+|   < FIN   : "fin"                       >
+
+    // campos con palabras
+|   < TEXTO : "texto"                     >
+|   < CLAV  : "clave"                     >
+|   < RESUL : "resultado"                 >
+
+
+    // campos siguiendo la formula de cifrado
+|   < LET_M : "m"                         >
+|   < LET_K : "k"                         >
+|   < LET_C : "c"                         >
+
+    // salida
+|   < GUAR  : "guardar"     | "guar"      >
+|   < IMPR  : "imprimir"    | "impr"      >
+|   < EN    : "en"                        >
+|   < ARCH  : "archivo"     | "arch"      >
+
+    // nombres de algoritmos vigentes (actualizado jeje)
+|   < AES128: "aes128"                    >
+|   < AES256: "aes256"                    >
+|   < CHACHA: "chacha20"                  >
+|   < CESAR : "cesar"                     >
+|   < VIGNR : "vigenere"                  >
+|   < XOR   : "xor"                       >
+|   < BASE64: "base64"                    >
+|   < SHA256: "sha256"                    >
+|   < SHA512: "sha512"                    >
+|   < SHA3  : "sha3"                      >
+
+    // delimitador principal que reemplaza el punto y coma para facilidad de codificacion para las personas en situación de discapacidad
+|   < NEWL  : "\n"                        >
+|   < PUNTO : "."                         >
+
+    // literales, expresiones regulares sin etiquetas auxiliares
+|   < NUM   : (["0"-"9"])+                >
+|   < STRING: "'" (~["'","\n","\r"])* "'" >
+
+    // nombre de identificador o funcion, siempre al final
+|   < ID:   (["a"-"z", "A"-"Z", "_"])(["a"-"z", "A"-"Z", "_", "0"-"9"])* >
+|   < ERROR_CHAR : ~[] >
+}
+
+
+/*---------------- analisis sintactico (gramática/parser) */
+// https://www.scribd.com/document/260675669/javaccparse2
+// procesar instrucciones hasta llegar al final del archivo(EOF)
+// aqui van las GLC de tipo 2 de chomsky
+
+// inicio del arbol, es S
+
+// manejo de errores basado en la docu oficial, esto es modo panico 
+// si una sentencia falla, el catch llama a la funcion de arriba error_skipto que reporta el error y salta hasta el sig salto de linea
+// https://javacc.github.io/javacc/tutorials/error-handling.html y https://sources.debian.org/src/javacc/5.0-4/examples/JavaGrammars/OPTIMIZING?pow_referer=
+
+void Init(): {}
+{
+  ( <NEWL> )*
+  ( LOOKAHEAD({ getToken(1).kind != PUNTO && getToken(1).kind != EOF })
+    try { Sentencia() } catch (ParseException e) { error_skipto(e); }
+  )*
+  <PUNTO> ( <NEWL> )* <EOF>
+}
+
+// para que lo podamos leer mejor
+void Saltos(): {}
+{
+  ( <NEWL> )+
+}
+
+void Sentencia(): {} // No terminales
+{
+    BloqueCifrado() // reconocer bloques de cifrado
+  | BloqueDescifrado() // -- bloques de descifrado
+  | BloqueCodificar()// lo mismo pero para codificar y decodificar
+  | BloqueDecodificar()
+  | BloqueHuella() // crear hash/huella
+  | ComandoIdentificar() //identificar hash/huella
+  | ComandoProbar()
+  | ComandoImprimir()
+  | ComandoGuardar()
+}
+
+// No terminales
+// reconocer bloques de cifrado tipo cif aes256 y asi
+void BloqueCifrado(): {}
+{
+  <CIFR> AlgoritmoCifrado() Saltos()
+  (
+      ( <TEXTO> | <LET_M> ) Valor() Saltos()
+    | ( <CLAV>  | <LET_K> ) Valor() Saltos()
+    | ( <RESUL> | <LET_C> ) <ID>   Saltos()
+  )*
+  <FIN> ( <CIFR> )? Saltos()
+}
+
+// reconocer bloques de descifrado tipo dcif aes256
+void BloqueDescifrado(): {}
+{
+  <DESC> AlgoritmoCifrado() Saltos()
+  (
+      ( <TEXTO> | <LET_C> ) Valor() Saltos()
+    | ( <CLAV>  | <LET_K> ) Valor() Saltos()
+    | ( <RESUL> | <LET_M> ) <ID>   Saltos()
+  )*
+  <FIN> ( <DESC> )? Saltos()
+}
+
+// base64 es codificacion, no cifrado
+void BloqueCodificar(): {}
+{
+  <CODI> <BASE64> Saltos()
+  (
+      ( <TEXTO> | <LET_M> ) Valor() Saltos()
+    | ( <RESUL> | <LET_C> ) <ID>   Saltos()
+  )*
+  <FIN> ( <CODI> )? Saltos()
+}
+
+void BloqueDecodificar(): {}
+{
+  <DECO> <BASE64> Saltos()
+  (
+      ( <TEXTO> | <LET_C> ) Valor() Saltos()
+    | ( <RESUL> | <LET_M> ) <ID>   Saltos()
+  )*
+  <FIN> ( <DECO> )? Saltos()
+}
+
+void BloqueHuella(): {}
+{
+  <HUELLA> AlgoritmoHash() Saltos()
+  (
+      ( <TEXTO> | <LET_M> ) Valor() Saltos()
+    | ( <RESUL> | <LET_C> ) <ID>    Saltos()
+  )*
+  <FIN> ( <HUELLA> )? Saltos()
+}
+
+//forma normal de Chomsky
+void AlgoritmoHash(): {}
+{
+  <SHA256> | <SHA512> | <SHA3>
+}
+
+// identificar el algoritmo
+void ComandoIdentificar(): {}
+{
+  <IDENT> Valor() Saltos()
+}
+
+//reconocer el algoritmo seleccionado
+void AlgoritmoCifrado(): {}
+{
+  <AES128> | <AES256> | <CHACHA> | <CESAR> | <VIGNR> | <XOR>
+}
+
+// fuerza bruta de cesar, probar cesar mensaje
+void ComandoProbar(): {}
+{
+  <PROB> <CESAR> Valor() Saltos()
+}
+
+// enviar a pantalla o lector de voz
+//forma normal de Chomsky
+void ComandoImprimir(): {}
+{
+  <IMPR> Valor() Saltos()
+}
+
+// guardar en archivo nombre
+void ComandoGuardar(): {}
+{
+  <GUAR> Valor() ( <EN> <ARCH> Valor() )? Saltos()
+}
+
+//forma normal de Chomsky
+void Valor(): {}
+{
+  <STRING> | <ID> | <NUM>
+}
