@@ -1,7 +1,7 @@
 ; ejemplo 5: programa con errores lexicos y sintacticos
 cif aes256
 m 'hola'
-k 'clave'
+k "clave"
 c r1
 fin
 
