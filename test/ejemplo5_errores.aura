@@ -1,0 +1,13 @@
+; ejemplo 5: programa con errores lexicos y sintacticos
+cif aes256
+m 'hola'
+k 'clave'
+c r1
+fin
+
+impr 'listo'
+cif sha256
+m 'x'
+c r3
+fin
+.

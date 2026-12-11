@@ -1,0 +1,15 @@
+; ejemplo 2: codificar en base64 y fuerza bruta de cesar
+cif cesar
+m 'ataque al amanecer'
+k 7
+c oculto
+fin
+
+cod base64
+m oculto
+c envio
+fin cod
+
+impr envio
+probar cesar oculto
+.

@@ -1,0 +1,15 @@
+; ejemplo 1: cifrar y descifrar con AES-256
+cifrar aes256
+texto 'reunion a las cinco'
+clave 'llave del equipo'
+resultado secreto
+fin cifrar
+
+dcif aes256
+c secreto
+k 'llave del equipo'
+m mensaje
+fin dcif
+
+impr mensaje
+.

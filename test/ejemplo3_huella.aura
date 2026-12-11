@@ -1,0 +1,9 @@
+; ejemplo 3: huella de un mensaje e identificacion
+h sha256
+m 'contrato final'
+c huella1
+fin h
+
+impr huella1
+ident huella1
+.

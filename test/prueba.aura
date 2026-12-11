@@ -3,11 +3,11 @@
 
 ; siguiendo los tokens de la formula matematica
 cif aes256
-m 'textosecreto
- 'miclave123'
+m 'textosecreto'
+k 'miclave123'
 c resultado1
 fin cif
 
- resultado1
+impr resultado1
 guar resultado1 en arch 'salida.bin'
 .

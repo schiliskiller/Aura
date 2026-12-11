@@ -1,0 +1,17 @@
+; ejemplo 4: vigenere, xor y guardar en archivos
+cif vigenere
+m 'mensaje para ana'
+k 'limon'
+c v1
+fin
+
+cif xor
+m v1
+k 'clave'
+c x1
+fin
+
+impr x1
+guar v1
+guar x1 en arch 'doble_cifrado.txt'
+.
